@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS plaid_items (
 ALTER TABLE account_ledger
     ADD COLUMN IF NOT EXISTS plaid_transaction_id TEXT;
 
+ALTER TABLE account_ledger
+    ADD COLUMN IF NOT EXISTS plaid_payload JSONB;
+
 CREATE UNIQUE INDEX IF NOT EXISTS account_ledger_plaid_transaction_id_key
     ON account_ledger (plaid_transaction_id);
 

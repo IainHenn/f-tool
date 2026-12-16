@@ -3,23 +3,54 @@ import PlaidConnect from "./PlaidConnect";
 import {
   getItem,
   getTransactions,
+  type LedgerTransaction,
   type PlaidItem,
-  type PlaidTransaction,
 } from "./api";
 import "./App.css";
 
-function formatAmount(amount: number, currency: string | null) {
+function formatAmount(amount: number) {
   const absolute = Math.abs(amount);
   const formatted = new Intl.NumberFormat("en-US", {
     style: "currency",
-    currency: currency || "USD",
+    currency: "USD",
   }).format(absolute);
   return amount > 0 ? `-${formatted}` : formatted;
 }
 
+function PlaidDetails({ tx }: { tx: LedgerTransaction }) {
+  const payload = tx.plaid_payload ?? {};
+  const rows: [string, unknown][] = [
+    ["transaction_id", tx.plaid_transaction_id],
+    ["name", payload.name],
+    ["merchant_name", payload.merchant_name],
+    ["account_id", payload.account_id],
+    ["pending", payload.pending],
+    ["payment_channel", payload.payment_channel],
+    ["category", payload.personal_finance_category],
+    ["iso_currency_code", payload.iso_currency_code],
+    ["authorized_date", payload.authorized_date],
+  ].filter(([, value]) => value !== undefined && value !== null) as [string, unknown][];
+
+  return (
+    <details className="plaid-details">
+      <summary>Plaid data</summary>
+      <dl>
+        {rows.map(([key, value]) => (
+          <div key={key}>
+            <dt>{key}</dt>
+            <dd>
+              <code>{typeof value === "string" ? value : JSON.stringify(value)}</code>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 export default function App() {
   const [item, setItem] = useState<PlaidItem | null>(null);
-  const [transactions, setTransactions] = useState<PlaidTransaction[]>([]);
+  const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -34,7 +65,7 @@ export default function App() {
       setItem(nextItem);
       setTransactions(nextTransactions);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load Plaid data");
+      setError(err instanceof Error ? err.message : "Failed to load ledger data");
     } finally {
       setLoading(false);
     }
@@ -48,15 +79,14 @@ export default function App() {
     <main className="page">
       <header>
         <p className="eyebrow">f-tool</p>
-        <h1>Bank connection</h1>
+        <h1>Ledger</h1>
         <p className="lede">
-          Connect once through Plaid Link. After that, this app reads Kinecta (or Sandbox)
-          activity from your database — not from Plaid on every page load.
+          All charges from your database. Bank-synced rows include a Plaid data dropdown.
         </p>
       </header>
 
       <section className="card">
-        <h2>Status</h2>
+        <h2>Bank connection</h2>
         {loading ? <p>Loading…</p> : null}
         {!loading && !item ? <p>No bank connected yet.</p> : null}
         {item ? (
@@ -110,29 +140,31 @@ export default function App() {
       <section className="card">
         <h2>Transactions</h2>
         {transactions.length === 0 ? (
-          <p>Nothing stored yet. Connect a bank, then wait for the first sync.</p>
+          <p>Nothing stored yet.</p>
         ) : (
           <table>
             <thead>
               <tr>
                 <th>Date</th>
-                <th>Name</th>
-                <th>Category</th>
+                <th>Title</th>
+                <th>Type</th>
                 <th>Amount</th>
+                <th>Source</th>
               </tr>
             </thead>
             <tbody>
               {transactions.map((tx) => (
-                <tr key={tx.transaction_id}>
+                <tr key={tx.id}>
                   <td>{tx.date}</td>
                   <td>
-                    {tx.merchant_name || tx.name}
-                    {tx.pending ? <span className="pending"> pending</span> : null}
+                    <div>{tx.title}</div>
+                    {tx.from_plaid ? <PlaidDetails tx={tx} /> : null}
                   </td>
-                  <td>{tx.personal_finance_category || "—"}</td>
+                  <td>{tx.charge_type}</td>
                   <td className={tx.amount > 0 ? "debit" : "credit"}>
-                    {formatAmount(tx.amount, tx.iso_currency_code)}
+                    {formatAmount(tx.amount)}
                   </td>
+                  <td>{tx.from_plaid ? "Plaid" : "Manual"}</td>
                 </tr>
               ))}
             </tbody>

@@ -17,8 +17,16 @@ Flask API for Plaid Link, token exchange, transaction sync, and webhooks. Uses t
 
 ## Setup
 
+Postgres is **not** in this Compose file. Start it from `backend/` first (service `postgres`, container `f_tool_postgres`):
+
 ```bash
-cd ../backend && docker compose up -d
+cd ../backend
+docker compose up -d
+```
+
+Then either run Flask on the host:
+
+```bash
 cd ../python-backend
 cp .env.example .env   # then fill PLAID_CLIENT_ID, PLAID_SECRET, PLAID_TOKEN_ENCRYPTION_KEY
 python -m venv .venv
@@ -26,6 +34,16 @@ source .venv/Scripts/activate   # Git Bash on Windows
 pip install -r requirements.txt
 flask run --host 127.0.0.1 --port 5000
 ```
+
+or in Docker from **this** directory (`python-backend/`). The Compose **service name** is `flask` (the container name is `f_tool_flask`):
+
+```bash
+cd ../python-backend
+docker compose up --build
+# or: docker compose up flask --build
+```
+
+Do not run `docker compose up f_tool_flask` from `backend/` — that project has no Flask service.
 
 Generate an encryption key:
 

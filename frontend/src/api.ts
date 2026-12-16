@@ -28,19 +28,18 @@ export type PlaidItem = {
   updated_at: string;
 };
 
-export type PlaidTransaction = {
-  transaction_id: string;
-  item_id: string;
-  account_id: string;
+export type LedgerTransaction = {
+  id: string;
+  title: string;
+  description: string | null;
   amount: number;
-  iso_currency_code: string | null;
   date: string;
-  authorized_date: string | null;
-  name: string | null;
-  merchant_name: string | null;
-  pending: boolean;
-  personal_finance_category: string | null;
-  payment_channel: string | null;
+  date_created: string;
+  date_updated: string | null;
+  charge_type: string;
+  from_plaid: boolean;
+  plaid_transaction_id: string | null;
+  plaid_payload: Record<string, unknown> | null;
 };
 
 export function getItem() {
@@ -48,7 +47,7 @@ export function getItem() {
 }
 
 export function getTransactions() {
-  return request<{ transactions: PlaidTransaction[] }>("/plaid/transactions");
+  return request<{ transactions: LedgerTransaction[] }>("/plaid/transactions");
 }
 
 export function createLinkToken(itemId?: string) {

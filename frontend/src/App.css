@@ -115,3 +115,24 @@ td:last-child {
 .credit {
   color: #067647;
 }
+
+.plaid-details {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.plaid-details summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.plaid-details dl {
+  margin: 8px 0 0;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.plaid-details code {
+  font-size: 12px;
+  word-break: break-all;
+}

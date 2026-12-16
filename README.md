@@ -24,8 +24,11 @@ See [backend/README.md](backend/README.md) for architecture and full setup.
 Plaid (Flask + frontend):
 
 ```bash
-cd backend && docker compose up -d
-cd ../python-backend   # fill PLAID_CLIENT_ID / PLAID_SECRET in .env
-flask run --host 127.0.0.1 --port 5000
+cd backend && docker compose up -d          # Postgres only
+cd ../python-backend                        # fill PLAID_* in .env
+docker compose up --build                   # service name is flask
+# or locally: flask run --host 127.0.0.1 --port 5000
 cd ../frontend && npm install && npm run dev
 ```
+
+See [python-backend/README.md](python-backend/README.md) for Flask routes and Docker details.

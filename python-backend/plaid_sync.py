@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import time
 from datetime import date, datetime
 from typing import Any
 
 from plaid import PlaidError
 from plaid.core.api_error import ApiError
+from psycopg.types.json import Json
 
 from db import connect
 from plaid_client import plaid_client
@@ -21,7 +23,8 @@ INSERT INTO account_ledger (
     charge_type_id,
     date_created,
     date_updated,
-    plaid_transaction_id
+    plaid_transaction_id,
+    plaid_payload
 ) VALUES (
     %(charge_title)s,
     %(charge_description)s,
@@ -29,12 +32,14 @@ INSERT INTO account_ledger (
     %(charge_type_id)s,
     %(date_created)s,
     now(),
-    %(plaid_transaction_id)s
+    %(plaid_transaction_id)s,
+    %(plaid_payload)s
 )
 ON CONFLICT (plaid_transaction_id) DO UPDATE SET
     charge_title = EXCLUDED.charge_title,
     charge_description = EXCLUDED.charge_description,
     amount = EXCLUDED.amount,
+    plaid_payload = EXCLUDED.plaid_payload,
     date_updated = now()
 """
 
@@ -79,6 +84,14 @@ def _ledger_date(tx: Any) -> datetime:
     return datetime.utcnow()
 
 
+def _jsonable(value: Any) -> Any:
+    if hasattr(value, "dict"):
+        value = value.dict()
+    elif hasattr(value, "model_dump"):
+        value = value.model_dump()
+    return json.loads(json.dumps(value, default=str))
+
+
 def _ledger_row(tx: Any, charge_type_id: str) -> dict[str, Any]:
     label = _charge_label(tx)
     return {
@@ -88,6 +101,7 @@ def _ledger_row(tx: Any, charge_type_id: str) -> dict[str, Any]:
         "charge_type_id": charge_type_id,
         "date_created": _ledger_date(tx),
         "plaid_transaction_id": _attr(tx, "transaction_id"),
+        "plaid_payload": Json(_jsonable(tx)),
     }
 
 
@@ -163,15 +177,16 @@ def list_transactions(limit: int = 100) -> list[dict[str, Any]]:
             """
             SELECT
                 al.id::text AS id,
-                al.plaid_transaction_id AS transaction_id,
-                al.charge_title AS name,
-                al.charge_description AS merchant_name,
+                al.charge_title AS title,
+                al.charge_description AS description,
                 al.amount,
-                al.date_created::date AS date,
-                ct.charge_type AS personal_finance_category
+                al.date_created AS date_created,
+                al.date_updated AS date_updated,
+                ct.charge_type,
+                al.plaid_transaction_id,
+                al.plaid_payload
             FROM account_ledger al
             JOIN charge_types ct ON ct.id = al.charge_type_id
-            WHERE al.plaid_transaction_id IS NOT NULL
             ORDER BY al.date_created DESC
             LIMIT %s
             """,
@@ -180,12 +195,19 @@ def list_transactions(limit: int = 100) -> list[dict[str, Any]]:
     out = []
     for row in rows:
         item = dict(row)
-        item["pending"] = False
-        item["iso_currency_code"] = "USD"
-        item["authorized_date"] = None
-        item["payment_channel"] = None
-        if isinstance(item.get("date"), date):
-            item["date"] = item["date"].isoformat()
+        created = item.get("date_created")
+        updated = item.get("date_updated")
+        if isinstance(created, datetime):
+            item["date"] = created.date().isoformat()
+            item["date_created"] = created.isoformat()
+        elif isinstance(created, date):
+            item["date"] = created.isoformat()
+            item["date_created"] = created.isoformat()
+        else:
+            item["date"] = created
+        if isinstance(updated, datetime):
+            item["date_updated"] = updated.isoformat()
+        item["from_plaid"] = bool(item.get("plaid_transaction_id"))
         out.append(item)
     return out
 
