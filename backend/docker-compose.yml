@@ -19,6 +19,12 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    networks:
+      - f_tool
+
+networks:
+  f_tool:
+    name: f_tool
 
 volumes:
   postgres_data:

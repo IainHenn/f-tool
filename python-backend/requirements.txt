@@ -1,0 +1,7 @@
+flask>=3.0,<4
+flask-cors>=5,<7
+psycopg[binary]>=3.1,<4
+python-dotenv>=1.0,<2
+plaid-python>=48,<49
+cryptography>=42
+PyJWT[crypto]>=2.8
