@@ -1,0 +1,6 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+
+# Elixir LS (may sit at repo root when the workspace is opened here)
+.elixir_ls/

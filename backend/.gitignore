@@ -1,0 +1,5 @@
+/target/
+.env
+
+# sbt leftovers (safe to delete locally if present)
+/project/
