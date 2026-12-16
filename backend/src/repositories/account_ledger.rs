@@ -1,6 +1,8 @@
-use sqlx::{PgPool, PgTransaction};
+use sqlx::{PgPool, PgTransaction, Postgres, QueryBuilder};
 
-use crate::models::{AccountLedgerModel, AccountLedgerEditModel};
+use crate::models::{
+    AccountLedgerEditModal, AccountLedgerEditModel, AccountLedgerModel, AddAccountLedgerModel,
+};
 
 #[derive(Clone)]
 pub struct AccountLedgerRepository {
@@ -12,7 +14,7 @@ impl AccountLedgerRepository {
         Self { pool}
     }
 
-    // Dones
+    // Done
     pub async fn get_charges(&self) -> Result<Vec<AccountLedgerModel>, sqlx::Error> {
         sqlx::query_as::<_, AccountLedgerModel>(
             r#"
@@ -33,25 +35,46 @@ impl AccountLedgerRepository {
         .await
     }
 
-    // Not done
-    pub async fn edit_charge(&self) -> Result<Vec<AccountLedgerEditModel>, sqlx::Error> {
-        sqlx::query_as::<_, AccountLedgerModel>(
+    // Done
+    pub async fn edit_charge(
+        &self,
+        edited_charge: &AccountLedgerEditModal,
+    ) -> Result<Vec<AccountLedgerEditModel>, sqlx::Error> {
+        let mut tx: sqlx::Transaction<'_, sqlx::Postgres> = self.pool.begin().await?;
+
+        let updated = sqlx::query_as::<_, AccountLedgerEditModel>(
             r#"
-            SELECT
+            UPDATE account_ledger AS al
+            SET
+                charge_title = COALESCE($1, al.charge_title),
+                charge_description = COALESCE($2, al.charge_description),
+                amount = COALESCE($3, al.amount),
+                charge_type_id = COALESCE($4::uuid, al.charge_type_id),
+                date_updated = NOW()
+            WHERE al.id = $5::uuid
+            RETURNING
                 al.id::text AS id,
                 al.charge_title AS payment_title,
                 al.charge_description AS payment_description,
                 al.amount,
-                al.date_created::text AS date_created,
-                al.date_updated::text AS date_updated,
-                ct.charge_type
-            FROM account_ledger al
-            JOIN charge_types ct ON ct.id = al.charge_type_id
-            ORDER BY al.date_created DESC
+                (
+                    SELECT ct.charge_type
+                    FROM charge_types ct
+                    WHERE ct.id = al.charge_type_id
+                ) AS charge_type
             "#,
         )
-        .fetch_all(&self.pool)
-        .await
+        .bind(&edited_charge.payment_title)
+        .bind(&edited_charge.payment_description)
+        .bind(&edited_charge.amount)
+        .bind(&edited_charge.charge_type_id)
+        .bind(&edited_charge.id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(vec![updated])
     }
 
     // Done
@@ -94,47 +117,112 @@ impl AccountLedgerRepository {
         .fetch_all(&self.pool)
         .await
     }
+    
+    // Done
+    pub async fn batch_add_charge(&self, charges: &Vec<AddAccountLedgerModel>) -> Result<bool, sqlx::Error> {
 
-    // Not done
-    pub async fn batch_add_charge(&self, charges: &Vec<AccountLedgerModel>) -> Result<Vec<AccountLedgerModel>, sqlx::Error> {
-        sqlx::query_as::<_, AccountLedgerModel>(
-            r#"
-            SELECT
-                al.id::text AS id,
-                al.charge_title AS payment_title,
-                al.charge_description AS payment_description,
-                al.amount,
-                al.date_created::text AS date_created,
-                al.date_updated::text AS date_updated,
-                ct.charge_type
-            FROM account_ledger al
-            JOIN charge_types ct ON ct.id = al.charge_type_id
-            ORDER BY al.date_created DESC
-            "#,
-        )
-        .fetch_all(&self.pool)
-        .await
+        let mut qb: QueryBuilder<Postgres> = QueryBuilder::new("INSERT INTO account_ledger (
+                charge_title,
+                charge_description,
+                amount,
+                date_updated,
+                charge_type_id)");
+        
+        qb.push_values(charges, |mut b, charge| {
+            b.push_bind(&charge.payment_title)
+                .push_bind(&charge.payment_description)
+                .push_bind(&charge.amount)
+                .push_bind("NOW()")
+                .push_bind(&charge.charge_type_id);
+        });
+
+        qb.build().fetch_all(&self.pool).await?;
+
+        Ok(true)
     }
 
-    // Not done
-    pub async fn batch_edit_charge(&self, charges: &Vec<AccountLedgerEditModel>) -> Result<Vec<AccountLedgerModel>, sqlx::Error> {
-        sqlx::query_as::<_, AccountLedgerModel>(
-            r#"
-            SELECT
-                al.id::text AS id,
+    pub async fn add_charge(
+        &self,
+        charge: &AddAccountLedgerModel,
+    ) -> Result<AccountLedgerModel, sqlx::Error> {
+
+        let mut tx: PgTransaction<'_> = self.pool.begin().await?;
+
+        let added_charge: AccountLedgerModel = sqlx::query_as("r# INSERT INTO account_ledger (charge_title, charge_description, amount, charge_type_id,
+            date_created, date_updated
+        )
+        VALUES ($1, $2, $3, $4::uuid, NOW(), NOW())
+            RETURNING al.id::text AS id,
                 al.charge_title AS payment_title,
                 al.charge_description AS payment_description,
                 al.amount,
-                al.date_created::text AS date_created,
-                al.date_updated::text AS date_updated,
-                ct.charge_type
-            FROM account_ledger al
-            JOIN charge_types ct ON ct.id = al.charge_type_id
-            ORDER BY al.date_created DESC
-            "#,
-        )
-        .fetch_all(&self.pool)
-        .await
+                (
+                    SELECT ct.charge_type
+                    FROM charge_types ct
+                    WHERE ct.id = al.charge_type_id
+                ) AS charge_type,
+                al.date_created")
+        .bind(&charge.payment_title)
+        .bind(&charge.payment_description)
+        .bind(&charge.amount)
+        .bind(&charge.charge_type_id)
+        .fetch_one(&mut *tx)
+        .await?; 
+
+        tx.commit().await?;
+
+        Ok(added_charge)
+    }
+
+    // Done
+    pub async fn batch_edit_charge(
+        &self,
+        charges: &[AccountLedgerEditModal],
+    ) -> Result<Vec<AccountLedgerEditModel>, sqlx::Error> {
+        if charges.is_empty() {
+            return Ok(vec![]);
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let mut updated = Vec::with_capacity(charges.len());
+
+        for charge in charges {
+            let row = sqlx::query_as::<_, AccountLedgerEditModel>(
+                r#"
+                UPDATE account_ledger AS al
+                SET
+                    charge_title = COALESCE($1, al.charge_title),
+                    charge_description = COALESCE($2, al.charge_description),
+                    amount = COALESCE($3, al.amount),
+                    charge_type_id = COALESCE($4::uuid, al.charge_type_id),
+                    date_updated = NOW()
+                WHERE al.id = $5::uuid
+                RETURNING
+                    al.id::text AS id,
+                    al.charge_title AS payment_title,
+                    al.charge_description AS payment_description,
+                    al.amount,
+                    (
+                        SELECT ct.charge_type
+                        FROM charge_types ct
+                        WHERE ct.id = al.charge_type_id
+                    ) AS charge_type
+                "#,
+            )
+            .bind(&charge.payment_title)
+            .bind(&charge.payment_description)
+            .bind(&charge.amount)
+            .bind(&charge.charge_type_id)
+            .bind(&charge.id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            updated.push(row);
+        }
+
+        tx.commit().await?;
+
+        Ok(updated)
     }
 
     // Done
