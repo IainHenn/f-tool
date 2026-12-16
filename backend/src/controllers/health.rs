@@ -3,7 +3,6 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde::Serialize;
 
-use crate::models::health::DatabaseCheck;
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -15,11 +14,12 @@ pub struct HealthResponse {
 pub async fn health_check(
     State(state): State<AppState>,
 ) -> (StatusCode, Json<HealthResponse>) {
-    let health = state.health.check().await;
-
-    let database = match health.database {
-        DatabaseCheck::Ok => "ok",
-        DatabaseCheck::Error => "error",
+    let database = match state.health.check_database().await {
+        Ok(()) => "ok",
+        Err(err) => {
+            tracing::error!(error = %err, "health check database probe failed");
+            "error"
+        }
     };
 
     let (status_code, status) = if database == "ok" {

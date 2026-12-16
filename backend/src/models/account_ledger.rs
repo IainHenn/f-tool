@@ -1,6 +1,7 @@
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, FromRow, Serialize)]
 pub struct AccountLedgerModel {
     pub id: String,
     pub payment_title: String,
@@ -11,6 +12,7 @@ pub struct AccountLedgerModel {
     pub charge_type: String,
 }
 
+#[derive(Debug, Clone, Deserialize, FromRow, Serialize)]
 pub struct AddAccountLedgerModel {
     pub payment_title: String,
     pub payment_description: Option<String>,
@@ -18,7 +20,9 @@ pub struct AddAccountLedgerModel {
     pub charge_type_id: String,
 } 
 
-pub struct AccountLedgerEditModal {
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AccountLedgerEditModalInput {
     pub id: String,
     pub payment_title: Option<String>,
     pub payment_description: Option<String>,
@@ -26,8 +30,8 @@ pub struct AccountLedgerEditModal {
     pub charge_type_id: Option<String>,
 }
 
-#[derive(Debug, Clone, FromRow)]
-pub struct AccountLedgerEditModel {
+#[derive(Debug, Clone, FromRow, Serialize)]
+pub struct AccountLedgerEditModelOutput {
     pub id: String,
     pub payment_title: String,
     pub payment_description: Option<String>,

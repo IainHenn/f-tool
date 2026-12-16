@@ -1,7 +1,8 @@
-use sqlx::{PgPool, PgTransaction, Postgres, QueryBuilder};
+use sqlx::{PgPool, PgTransaction};
 
 use crate::models::{
-    AccountLedgerEditModal, AccountLedgerEditModel, AccountLedgerModel, AddAccountLedgerModel,
+    AccountLedgerEditModalInput, AccountLedgerEditModelOutput, AccountLedgerModel,
+    AddAccountLedgerModel,
 };
 
 #[derive(Clone)]
@@ -38,11 +39,11 @@ impl AccountLedgerRepository {
     // Done
     pub async fn edit_charge(
         &self,
-        edited_charge: &AccountLedgerEditModal,
-    ) -> Result<Vec<AccountLedgerEditModel>, sqlx::Error> {
+        edited_charge: &AccountLedgerEditModalInput,
+    ) -> Result<AccountLedgerEditModelOutput, sqlx::Error> {
         let mut tx: sqlx::Transaction<'_, sqlx::Postgres> = self.pool.begin().await?;
 
-        let updated = sqlx::query_as::<_, AccountLedgerEditModel>(
+        let updated = sqlx::query_as::<_, AccountLedgerEditModelOutput>(
             r#"
             UPDATE account_ledger AS al
             SET
@@ -74,22 +75,21 @@ impl AccountLedgerRepository {
 
         tx.commit().await?;
 
-        Ok(vec![updated])
+        Ok(updated)
     }
 
     // Done
     pub async fn delete_charge(&self, id: &String) -> Result<String, sqlx::Error> {
         let mut tx: PgTransaction<'_> = self.pool.begin().await?;
 
-        let deleted_id = sqlx::query_as::<_, AccountLedgerModel>(
+        let deleted_id = sqlx::query_scalar::<_, String>(
             r#"
-            DELETE FROM account_ledger WHERE id = $1 RETURNING id::text
+            DELETE FROM account_ledger WHERE id = $1::uuid RETURNING id::text
             "#,
         )
         .bind(id)
         .fetch_one(&mut *tx)
-        .await?
-        .id;
+        .await?;
 
         tx.commit().await?;
 
@@ -110,64 +110,51 @@ impl AccountLedgerRepository {
                 ct.charge_type
             FROM account_ledger al
             JOIN charge_types ct ON ct.id = al.charge_type_id
-            WHERE id = $1
+            WHERE al.id = $1::uuid
             "#,
         )
         .bind(id)
         .fetch_all(&self.pool)
         .await
     }
-    
-    // Done
-    pub async fn batch_add_charge(&self, charges: &Vec<AddAccountLedgerModel>) -> Result<bool, sqlx::Error> {
-
-        let mut qb: QueryBuilder<Postgres> = QueryBuilder::new("INSERT INTO account_ledger (
-                charge_title,
-                charge_description,
-                amount,
-                date_updated,
-                charge_type_id)");
-        
-        qb.push_values(charges, |mut b, charge| {
-            b.push_bind(&charge.payment_title)
-                .push_bind(&charge.payment_description)
-                .push_bind(&charge.amount)
-                .push_bind("NOW()")
-                .push_bind(&charge.charge_type_id);
-        });
-
-        qb.build().fetch_all(&self.pool).await?;
-
-        Ok(true)
-    }
 
     pub async fn add_charge(
         &self,
         charge: &AddAccountLedgerModel,
     ) -> Result<AccountLedgerModel, sqlx::Error> {
-
         let mut tx: PgTransaction<'_> = self.pool.begin().await?;
 
-        let added_charge: AccountLedgerModel = sqlx::query_as("r# INSERT INTO account_ledger (charge_title, charge_description, amount, charge_type_id,
-            date_created, date_updated
-        )
-        VALUES ($1, $2, $3, $4::uuid, NOW(), NOW())
-            RETURNING al.id::text AS id,
-                al.charge_title AS payment_title,
-                al.charge_description AS payment_description,
-                al.amount,
+        let added_charge = sqlx::query_as::<_, AccountLedgerModel>(
+            r#"
+            INSERT INTO account_ledger (
+                charge_title,
+                charge_description,
+                amount,
+                charge_type_id,
+                date_created,
+                date_updated
+            )
+            VALUES ($1, $2, $3, $4::uuid, NOW(), NOW())
+            RETURNING
+                id::text AS id,
+                charge_title AS payment_title,
+                charge_description AS payment_description,
+                amount,
+                date_created::text AS date_created,
+                date_updated::text AS date_updated,
                 (
                     SELECT ct.charge_type
                     FROM charge_types ct
-                    WHERE ct.id = al.charge_type_id
-                ) AS charge_type,
-                al.date_created")
+                    WHERE ct.id = account_ledger.charge_type_id
+                ) AS charge_type
+            "#,
+        )
         .bind(&charge.payment_title)
         .bind(&charge.payment_description)
         .bind(&charge.amount)
         .bind(&charge.charge_type_id)
         .fetch_one(&mut *tx)
-        .await?; 
+        .await?;
 
         tx.commit().await?;
 
@@ -175,10 +162,19 @@ impl AccountLedgerRepository {
     }
 
     // Done
+    pub async fn batch_add_charge(&self, charges: &[AddAccountLedgerModel]) -> Result<bool, sqlx::Error> {
+        for charge in charges {
+            self.add_charge(charge).await?;
+        }
+
+        Ok(true)
+    }
+
+    // Done
     pub async fn batch_edit_charge(
         &self,
-        charges: &[AccountLedgerEditModal],
-    ) -> Result<Vec<AccountLedgerEditModel>, sqlx::Error> {
+        charges: &[AccountLedgerEditModalInput],
+    ) -> Result<Vec<AccountLedgerEditModelOutput>, sqlx::Error> {
         if charges.is_empty() {
             return Ok(vec![]);
         }
@@ -187,7 +183,7 @@ impl AccountLedgerRepository {
         let mut updated = Vec::with_capacity(charges.len());
 
         for charge in charges {
-            let row = sqlx::query_as::<_, AccountLedgerEditModel>(
+            let row = sqlx::query_as::<_, AccountLedgerEditModelOutput>(
                 r#"
                 UPDATE account_ledger AS al
                 SET
@@ -226,13 +222,17 @@ impl AccountLedgerRepository {
     }
 
     // Done
-    pub async fn batch_delete_charge(&self, ids: &String) -> Result<Vec<String>, sqlx::Error> {
+    pub async fn batch_delete_charge(&self, ids: &[String]) -> Result<Vec<String>, sqlx::Error> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+
         let mut tx: sqlx::Transaction<'_, sqlx::Postgres> = self.pool.begin().await?;
 
         let deleted_ids = sqlx::query_scalar::<_, String>(
             r#"
             DELETE FROM account_ledger
-            WHERE id = ANY($1)
+            WHERE id::text = ANY($1)
             RETURNING id::text
             "#,
         )
@@ -242,7 +242,7 @@ impl AccountLedgerRepository {
 
         tx.commit().await?;
 
-        return Ok(deleted_ids);
+        Ok(deleted_ids)
     }
 
 
